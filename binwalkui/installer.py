@@ -7,11 +7,14 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+from urllib.request import urlopen
 from pathlib import Path
 
 from . import engine, store
@@ -71,6 +74,28 @@ def _sudo_prefix() -> list[str]:
     if shutil.which("sudo"):
         return ["sudo", "-n"]
     return []
+
+
+def _rustup_target() -> str:
+    """Rust's official rustup-init target for the current Windows architecture."""
+    machine = platform.machine().lower()
+    if machine in ("arm64", "aarch64"):
+        arch = "aarch64"
+    elif machine in ("x86", "i386", "i686"):
+        arch = "i686"
+    else:
+        arch = "x86_64"
+    return f"{arch}-pc-windows-msvc"
+
+
+def _windows_rustup_manual_command() -> str:
+    target = _rustup_target()
+    url = f"https://static.rust-lang.org/rustup/dist/{target}/rustup-init.exe"
+    return (
+        "$p=Join-Path $env:TEMP 'rustup-init.exe'; "
+        f"Invoke-WebRequest -UseBasicParsing -Uri '{url}' -OutFile $p; "
+        "& $p -y --default-toolchain stable --profile minimal"
+    )
 
 
 def _install_cmd(pm: str, packages: list[str]) -> list[str] | None:
@@ -140,12 +165,20 @@ def plan(kind: str = "all") -> dict:
                         }
                     )
                 elif sys.platform.startswith("win"):
+                    has_winget = bool(shutil.which("winget"))
                     steps.append(
                         {
                             "id": "rustup",
-                            "title": "Установить Rust (winget)",
-                            "detail": "Компилятор нужен, чтобы собрать Binwalk v3.",
-                            "cmd": "winget install -e --id Rustlang.Rustup",
+                            "title": "Установить Rust (rustup)",
+                            "detail": (
+                                "Установка через winget; если он недоступен, BinwalkUI скачает официальный rustup-init.exe."
+                                if has_winget else
+                                "winget не найден — официальный rustup-init.exe будет скачан напрямую после подтверждения."
+                            ),
+                            "cmd": (
+                                "winget install -e --id Rustlang.Rustup --accept-source-agreements --accept-package-agreements"
+                                if has_winget else _windows_rustup_manual_command()
+                            ),
                             "shell": True,
                         }
                     )
@@ -207,6 +240,35 @@ def plan(kind: str = "all") -> dict:
     return {"env": env, "steps": steps, "notes": notes}
 
 
+def _download_and_run_windows_rustup(env: dict) -> int:
+    """Fallback when WinGet is missing/broken; only called after user approval."""
+    target = _rustup_target()
+    url = f"https://static.rust-lang.org/rustup/dist/{target}/rustup-init.exe"
+    _emit("info", f"winget недоступен; загружаю официальный установщик Rust для {target}")
+    _emit("cmd", f"download {url}")
+    try:
+        with tempfile.TemporaryDirectory(prefix="binwalkui-rustup-") as temp_dir:
+            installer = Path(temp_dir) / "rustup-init.exe"
+            with urlopen(url, timeout=30) as response, installer.open("wb") as out:
+                while True:
+                    chunk = response.read(1024 * 256)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+            if not installer.exists() or installer.stat().st_size < 1024 * 1024:
+                _emit("error", "Загруженный rustup-init.exe неполный или слишком маленький; повторите попытку.")
+                return 1
+            _emit("ok", f"Установщик загружен ({installer.stat().st_size // 1024} KiB)")
+            return _stream(
+                [str(installer), "-y", "--default-toolchain", "stable", "--profile", "minimal"],
+                env=env,
+            )
+    except Exception as exc:
+        _emit("error", f"Не удалось скачать/запустить официальный rustup-init.exe: {exc}")
+        _emit("info", "Проверьте подключение к сети или используйте показанную PowerShell-команду вручную.")
+        return 1
+
+
 def _stream(cmd: list[str], cwd: str | None = None, env: dict | None = None) -> int:
     _emit("cmd", " ".join(cmd))
     try:
@@ -246,8 +308,18 @@ def run_step(step_id: str) -> None:
     try:
         if step_id == "rustup":
             if sys.platform.startswith("win"):
-                code = _stream(["winget", "install", "-e", "--id", "Rustlang.Rustup",
-                                "--accept-source-agreements", "--accept-package-agreements"])
+                winget = shutil.which("winget")
+                if winget:
+                    code = _stream([winget, "install", "-e", "--id", "Rustlang.Rustup",
+                                    "--accept-source-agreements", "--accept-package-agreements"], env=env)
+                    if code == 127:
+                        _emit("warn", "winget найден, но Windows не смог его запустить; переключаюсь на официальный установщик Rust.")
+                        code = _download_and_run_windows_rustup(env)
+                else:
+                    code = _download_and_run_windows_rustup(env)
+                if code == 0 and cargo_bin.is_dir():
+                    os.environ["PATH"] = str(cargo_bin) + os.pathsep + os.environ.get("PATH", "")
+                    env["PATH"] = str(cargo_bin) + os.pathsep + env.get("PATH", "")
             else:
                 curl = shutil.which("curl") or shutil.which("wget")
                 if not curl:
