@@ -125,15 +125,18 @@
                   <path d="M4 16.5V19a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2.5" stroke-linecap="round"/>
                 </svg>
                 <h3>Перетащи файл сюда</h3>
-                <p>Образ прошивки, дамп flash, архив, что угодно бинарное.<br>Файл не покидает твой компьютер.</p>
+                <p>Для видео — статическая проверка без запуска плеера или кодека.<br>Прошивки и бинарные файлы — через Binwalk; данные остаются локально.</p>
                 <div class="drop-actions">
                   <button class="btn btn-primary btn-sm" id="pick-btn">Выбрать файл</button>
                   <button class="btn btn-ghost btn-sm" id="path-btn">Указать путь</button>
                   <button class="btn btn-ghost btn-sm" id="flash-btn" title="Молниеносный предпросмотр без binwalk">
                     ⚡ Быстрый скан
                   </button>
+                  <button class="btn btn-ghost btn-sm" id="video-btn" title="Локальный статический отчёт по видео без запуска плеера или кодеков">
+                    ◈ Проверить видео
+                  </button>
                 </div>
-                <div class="hint">или нажми <kbd>Ctrl</kbd> + <kbd>V</kbd>, чтобы вставить путь / файл из буфера</div>
+                <div class="hint">видео проверяется локально и без запуска · отчёт можно скачать или скопировать как запрос к ИИ</div>
                 <input type="file" id="file-input" class="sr" aria-hidden="true" tabindex="-1">
               </div>
 
@@ -480,6 +483,10 @@
           <p id="f-meta">—</p>
         </div>
         <div class="chip" id="f-status"><span class="dot"></span><span>ожидание</span></div>
+        <div id="report-actions" class="hidden" style="display:flex;gap:8px">
+          <button class="chip" id="dl-report-json" title="Скачать JSON-отчёт">JSON ↓</button>
+          <button class="chip" id="copy-ai-prompt" title="Скопировать отчёт вместе с безопасным запросом к ИИ">Запрос к ИИ</button>
+        </div>
         <button class="chip icon" id="f-cancel" title="Остановить анализ">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
         </button>
@@ -536,6 +543,10 @@
 
     <div style="grid-column:1/-1">
       <div class="insights" id="insights"></div>
+      <div class="panel hidden" id="video-details" style="margin-top:18px">
+        <div class="panel-head"><span class="panel-title">контейнер · ограничения · дальнейшие шаги</span></div>
+        <div class="panel-body" id="video-details-body"></div>
+      </div>
       <div class="findings">
         <div class="findings-head">
           <h3>Находки</h3>

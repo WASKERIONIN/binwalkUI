@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException, Request, UploadFile, File, Form
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, engine, installer, preview, store
+from . import __version__, engine, installer, preview, store, video
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC = BASE_DIR / "static"
@@ -228,6 +228,53 @@ async def analyze(
     job.entropy = (scan or {}).get("entropy") or []
     engine.manager.start(job)
     return {"mode": "run", "job": job.public(), "preview": scan}
+
+
+@app.post("/api/video/analyze")
+async def analyze_video_file(
+    file: UploadFile | None = File(default=None),
+    local_path: str | None = Form(default=None),
+):
+    """Read-only, no-codec video triage that works without the Rust engine."""
+    job_dir = engine.unique_job_dir(file.filename if file is not None else (local_path or "video"))
+    if file is not None:
+        target, name, size = await asyncio.to_thread(_resolve_upload, file, job_dir)
+    elif local_path:
+        src = Path(local_path).expanduser()
+        if not src.is_file():
+            raise HTTPException(400, "Путь к видео не существует или указывает не на файл")
+        target, name, size = src.resolve(), src.name, src.stat().st_size
+    else:
+        raise HTTPException(400, "Выберите видеофайл")
+
+    try:
+        report = await asyncio.to_thread(video.analyze_video, target)
+    except Exception as exc:
+        raise HTTPException(400, f"Не удалось прочитать файл: {exc}")
+
+    report["file"]["name"] = name
+    report["file"]["size_bytes"] = size
+    job_id = job_dir.name
+    report_path = job_dir / "report.json"
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    created = store.now_ms()
+    store.push_history(
+        {
+            "id": job_id,
+            "name": name,
+            "size": size,
+            "status": report["summary"]["verdict"],
+            "created": created,
+            "finished": created,
+            "found": report["summary"]["indicator_count"],
+            "folder": str(job_dir),
+        }
+    )
+    return {
+        "mode": "video-report",
+        "job": {"id": job_id, "name": name, "size": size, "status": "done", "created": created},
+        "report": report,
+    }
 
 
 @app.get("/api/jobs")
