@@ -71,6 +71,12 @@ fn main() -> ExitCode {
 
     // If entropy analysis was requested, generate the entropy graph and return
     if cliargs.entropy {
+        #[cfg(not(feature = "legacy-entropy-png"))]
+        if cliargs.png.is_some() {
+            error!("PNG entropy export is disabled in the secure default build. The legacy-entropy-png feature enables Kaleido but pulls an outdated, vulnerable zip dependency.");
+            return ExitCode::FAILURE;
+        }
+
         display::print_plain(cliargs.quiet, "Calculating file entropy...");
 
         if let Ok(entropy_results) =

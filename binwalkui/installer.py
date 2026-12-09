@@ -186,13 +186,15 @@ def plan(kind: str = "all") -> dict:
                 {
                     "id": "cargo-build",
                     "title": "Собрать Binwalk из этого репозитория",
-                    "detail": "cargo build --release — занимает несколько минут в первый раз.",
-                    "cmd": "cargo build --release --manifest-path " + str(REPO_ROOT / "Cargo.toml"),
+                    "detail": "Безопасная сборка без необязательного Kaleido/PNG-компонента.",
+                    "cmd": "cargo build --release --no-default-features --manifest-path " + str(REPO_ROOT / "Cargo.toml"),
                     "shell": True,
                     "workdir": str(REPO_ROOT),
                 }
             )
             notes.append("Сборка из локального репозитория гарантирует версию v3 (в apt/dnf обычно лежит старая v2 на Python).")
+            if sys.platform.startswith("win") and not shutil.which("link.exe"):
+                notes.append("Для Windows target MSVC нужен linker link.exe: установите Visual Studio Build Tools с workload «Desktop development with C++» и Windows 10/11 SDK, затем перезапустите BinwalkUI.")
 
         if pm:
             pkgs = ["squashfs-tools", "p7zip-full", "unzip", "mtd-utils", "e2fsprogs",
@@ -340,7 +342,11 @@ def run_step(step_id: str) -> None:
                 code = 127
             else:
                 cargo = str(cargo)
-                code = _stream([cargo, "build", "--release"], cwd=str(REPO_ROOT), env=env)
+                code = _stream(
+                    [cargo, "build", "--release", "--no-default-features"],
+                    cwd=str(REPO_ROOT),
+                    env=env,
+                )
                 if code == 0:
                     target = REPO_ROOT / "target" / "release" / "binwalk"
                     dest = store.local_bin_dir() / ("binwalk.exe" if os.name == "nt" else "binwalk")

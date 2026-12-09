@@ -1,7 +1,9 @@
 use crate::common::read_input;
 use entropy::shannon_entropy;
 use plotly::layout::{Axis, Layout};
-use plotly::{ImageFormat, Plot, Scatter};
+use plotly::{Plot, Scatter};
+#[cfg(feature = "legacy-entropy-png")]
+use plotly::ImageFormat;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone)]
@@ -94,9 +96,18 @@ pub fn plot(
         match out_file {
             None => plot.show(),
             Some(out_file_name) => {
-                // TODO: Switch to plotly_static, which is the recommended way to do this
-                #[allow(deprecated)]
-                plot.write_image(&out_file_name, ImageFormat::PNG, 2048, 1024, 1.0);
+                #[cfg(feature = "legacy-entropy-png")]
+                {
+                    // TODO: Switch to plotly_static, which is the recommended way to do this
+                    #[allow(deprecated)]
+                    plot.write_image(&out_file_name, ImageFormat::PNG, 2048, 1024, 1.0);
+                }
+                #[cfg(not(feature = "legacy-entropy-png"))]
+                {
+                    let _ = out_file_name;
+                    log::error!("PNG entropy export is disabled in the secure default build. The legacy Kaleido feature has a vulnerable zip build dependency.");
+                    return Err(EntropyError);
+                }
             }
         }
 

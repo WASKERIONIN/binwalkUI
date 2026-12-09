@@ -39,7 +39,7 @@ pub struct CliArgs {
     #[arg(short = 'E', long, conflicts_with = "extract")]
     pub entropy: bool,
 
-    /// Save entropy graph as a PNG file
+    /// Save entropy graph as a PNG file (requires the legacy-entropy-png build feature)
     #[arg(short, long)]
     pub png: Option<String>,
 
