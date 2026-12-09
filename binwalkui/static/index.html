@@ -1,0 +1,568 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="yorunoyume">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>BinwalkUI — разбор прошивок без командной строки</title>
+<meta name="description" content="Графическая оболочка для Binwalk v3: найдите и распакуйте файлы внутри прошивок, образов и любых бинарных данных. Без терминала.">
+<link rel="icon" href="/static/img/mark.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="preload" href="/static/fonts/Inter-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/JetBrainsMono-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+
+<!-- ============================================================ splash ==== -->
+<div id="splash">
+  <div class="splash-inner">
+    <img class="splash-mark" src="/static/img/mark.svg" alt="">
+    <div class="splash-title">BINWALK<span>UI</span></div>
+    <div class="splash-sub">firmware archaeology device</div>
+    <div class="splash-bar"><i id="splash-bar"></i></div>
+    <div class="splash-log" id="splash-log">инициализация…</div>
+  </div>
+</div>
+
+<!-- ========================================================== backdrop ==== -->
+<div class="backdrop" aria-hidden="true">
+  <div class="grid"></div>
+  <div class="grad-a"></div>
+  <div class="grad-b"></div>
+  <canvas id="matrix"></canvas>
+  <div class="noise"></div>
+</div>
+<div class="scanline" aria-hidden="true"></div>
+
+<div class="shell">
+
+  <!-- ============================================================= nav ==== -->
+  <header class="topbar">
+    <a class="brand" href="#" data-nav="home" aria-label="BinwalkUI — на главную">
+      <img src="/static/img/mark.svg" alt="">
+      <span class="brand-name">BINWALK<b>UI</b></span>
+      <span class="brand-ver" id="ver-badge">v3</span>
+    </a>
+
+    <nav class="tabs" role="tablist" aria-label="Разделы">
+      <span class="tab-pill" id="tab-pill"></span>
+      <button class="tab" role="tab" data-nav="home" aria-selected="true">Главная</button>
+      <button class="tab" role="tab" data-nav="analysis" aria-selected="false">Анализ</button>
+      <button class="tab" role="tab" data-nav="setup" aria-selected="false">Окружение</button>
+      <button class="tab" role="tab" data-nav="history" aria-selected="false">История</button>
+    </nav>
+
+    <div class="topbar-right">
+      <button class="chip" id="engine-chip" title="Статус движка Binwalk">
+        <span class="dot"></span><span id="engine-text">проверка…</span>
+      </button>
+      <button class="chip icon" id="theme-btn" title="Сменить тему (T)" aria-label="Сменить тему">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+      </button>
+      <button class="chip icon" id="motion-btn" title="Уменьшить анимации (M)" aria-label="Уменьшить анимации">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 12h4l2-7 4 14 2-7h4"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <!-- ======================================================== HOME ==== -->
+    <section class="view is-active" id="view-home">
+
+      <div class="hero">
+        <div class="hero-art" aria-hidden="true"></div>
+        <div class="wrap hero-inner">
+          <div>
+            <div class="eyebrow">binwalk v3 engine <span class="jp">·  分解 ·</span> reverse engineering</div>
+            <h1>
+              <span class="line"><span>Загляни</span></span>
+              <span class="line"><span>внутрь <em>прошивки</em></span></span>
+            </h1>
+            <p class="hero-lede">
+              Найди и распакуй файлы, спрятанные в образе роутера, камере или любом
+              бинарном файле. <b>Без командной строки</b> — перетащи файл, нажми кнопку
+              и смотри результат.
+            </p>
+            <div class="hero-cta">
+              <button class="btn btn-primary" id="hero-pick">
+                Выбрать файл
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
+              </button>
+              <button class="btn btn-ghost" data-nav="setup">
+                Проверить окружение
+              </button>
+            </div>
+          </div>
+          <div></div>
+        </div>
+
+        <div class="wrap">
+          <dl class="stats" id="home-stats">
+            <div class="stat"><dt>сигнатур</dt><dd id="stat-sigs">—</dd></div>
+            <div class="stat"><dt>потоков</dt><dd id="stat-threads">auto</dd></div>
+            <div class="stat"><dt>движок</dt><dd id="stat-engine">—</dd></div>
+            <div class="stat"><dt>файл до</dt><dd>∞ <small>GB</small></dd></div>
+          </dl>
+        </div>
+      </div>
+
+      <!-- dropzone + options -->
+      <div class="wrap section" style="padding-top:0">
+        <div class="runner" style="grid-template-columns:minmax(0,1fr) 380px">
+          <div class="panel reveal">
+            <div class="panel-head">
+              <span class="dots"><i></i><i></i><i></i></span>
+              <span class="panel-title">новый анализ</span>
+              <span class="chip ok" style="margin-left:auto;height:26px" id="ready-chip">
+                <span class="dot"></span>готов
+              </span>
+            </div>
+            <div class="panel-body">
+              <div class="drop" id="dropzone" tabindex="0" role="button" aria-label="Перетащите файл или нажмите, чтобы выбрать">
+                <svg class="drop-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4">
+                  <path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path d="M4 16.5V19a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2.5" stroke-linecap="round"/>
+                </svg>
+                <h3>Перетащи файл сюда</h3>
+                <p>Образ прошивки, дамп flash, архив, что угодно бинарное.<br>Файл не покидает твой компьютер.</p>
+                <div class="drop-actions">
+                  <button class="btn btn-primary btn-sm" id="pick-btn">Выбрать файл</button>
+                  <button class="btn btn-ghost btn-sm" id="path-btn">Указать путь</button>
+                  <button class="btn btn-ghost btn-sm" id="flash-btn" title="Молниеносный предпросмотр без binwalk">
+                    ⚡ Быстрый скан
+                  </button>
+                </div>
+                <div class="hint">или нажми <kbd>Ctrl</kbd> + <kbd>V</kbd>, чтобы вставить путь / файл из буфера</div>
+                <input type="file" id="file-input" class="sr" aria-hidden="true" tabindex="-1">
+              </div>
+
+              <div class="options" id="options">
+                <div class="opt">
+                  <div class="opt-label">
+                    <div>
+                      <div class="opt-title">Извлечь найденное <span class="tag">-e</span></div>
+                      <div class="opt-desc">Распаковать всё, что удалось распознать, в папку результата</div>
+                    </div>
+                  </div>
+                  <label class="switch"><input type="checkbox" id="opt-extract"><span class="track"></span></label>
+                </div>
+                <div class="opt">
+                  <div class="opt-label">
+                    <div>
+                      <div class="opt-title">Матрёшка <span class="tag">-M</span></div>
+                      <div class="opt-desc">Рекурсивно сканировать и распаковывать вложенные архивы</div>
+                    </div>
+                  </div>
+                  <label class="switch"><input type="checkbox" id="opt-recursive"><span class="track"></span></label>
+                </div>
+                <div class="opt">
+                  <div class="opt-label">
+                    <div>
+                      <div class="opt-title">Carve: вырезать всё подряд <span class="tag">-e -c</span></div>
+                      <div class="opt-desc">Агрессивный режим: сохраняет даже неизвестные структуры</div>
+                    </div>
+                  </div>
+                  <label class="switch"><input type="checkbox" id="opt-carve"><span class="track"></span></label>
+                </div>
+                <div class="opt">
+                  <div class="opt-label">
+                    <div>
+                      <div class="opt-title">Искать все сигнатуры <span class="tag">-a</span></div>
+                      <div class="opt-desc">Медленнее, но находит больше совпадений во всём файле</div>
+                    </div>
+                  </div>
+                  <label class="switch"><input type="checkbox" id="opt-search-all"><span class="track"></span></label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="side">
+            <div class="panel reveal">
+              <div class="panel-head"><span class="panel-title">демо-образцы</span></div>
+              <div class="panel-body" style="padding:12px">
+                <div class="gallery" id="demo-gallery" style="grid-template-columns:1fr;gap:8px"></div>
+              </div>
+            </div>
+            <div class="panel reveal">
+              <div class="panel-head"><span class="panel-title">проверка окружения</span></div>
+              <div class="panel-body">
+                <div class="kv" id="env-mini">
+                  <div class="row"><span class="k">binwalk</span><span class="v">…</span></div>
+                  <div class="row"><span class="k">распаковщики</span><span class="v">…</span></div>
+                  <div class="row"><span class="k">система</span><span class="v">…</span></div>
+                </div>
+                <button class="btn btn-ghost btn-sm" data-nav="setup" style="width:100%;margin-top:14px">Открыть настройку →</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- features -->
+      <div class="wrap section">
+        <div class="section-head reveal">
+          <div class="kicker">почему это удобно</div>
+          <h2>Всё, что делает binwalk — только понятнее</h2>
+          <p>Оригинальная утилита осталась внутри: тот же движок, те же сигнатуры. Сверху — интерфейс, который объясняет, что происходит.</p>
+        </div>
+        <div class="grid-3">
+          <article class="card reveal">
+            <div class="jp-accent">速</div>
+            <div class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2Z" stroke-linejoin="round"/></svg></div>
+            <h3>Мгновенный предпросмотр</h3>
+            <p>Энтропия, магия байтов и первые находки появляются за доли секунды — ещё до того, как движок закончит скан.</p>
+          </article>
+          <article class="card reveal">
+            <div class="jp-accent">解</div>
+            <div class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7h18M3 12h18M3 17h12" stroke-linecap="round"/></svg></div>
+            <h3>Карта смещений</h3>
+            <p>Где именно лежит SquashFS, где gzip, где U-Boot — видно на линейке вместо простыни текста.</p>
+          </article>
+          <article class="card reveal">
+            <div class="jp-accent">守</div>
+            <div class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3 4 6v6c0 5 3.4 8.2 8 9 4.6-.8 8-4 8-9V6l-8-3Z" stroke-linejoin="round"/><path d="m9 12 2 2 4-4"/></svg></div>
+            <h3>Ничего не уходит в сеть</h3>
+            <p>Всё считается локально, файлы остаются у тебя. Единственный внешний запрос — установка движка по кнопке.</p>
+          </article>
+          <article class="card reveal">
+            <div class="jp-accent">録</div>
+            <div class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M21 12a9 9 0 1 1-9-9" stroke-linecap="round"/><path d="M21 3v6h-6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+            <h3>История и отчёты</h3>
+            <p>Каждый прогон сохраняется с JSON-логом и списком извлечённых файлов. Можно вернуться через неделю.</p>
+          </article>
+          <article class="card reveal">
+            <div class="jp-accent">声</div>
+            <div class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 9v6h4l5 4V5L8 9H4Z" stroke-linejoin="round"/><path d="M17 9a4 4 0 0 1 0 6" stroke-linecap="round"/></svg></div>
+            <h3>Честные ошибки</h3>
+            <p>Если не хватает утилиты для распаковки — покажем какую именно и предложим поставить одной кнопкой.</p>
+          </article>
+          <article class="card reveal">
+            <div class="jp-accent">夢</div>
+            <div class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5M17.5 17.5 19 19M19 5l-1.5 1.5M6.5 17.5 5 19" stroke-linecap="round"/></svg></div>
+            <h3>Тёмная и светлая темы</h3>
+            <p>Ночная «yorunoyume» и дневная «daybreak». Анимации уважают системную настройку reduced motion.</p>
+          </article>
+        </div>
+      </div>
+
+      <!-- how it works -->
+      <div class="wrap section">
+        <div class="section-head reveal">
+          <div class="kicker">три шага</div>
+          <h2>Это правда всё</h2>
+        </div>
+        <div class="steps">
+          <div class="step reveal">
+            <div class="n">01</div>
+            <div><h3>Перетащи образ</h3><p>Любой файл: .bin, .img, .fw, архив, дамп NAND.</p></div>
+            <div class="stat-pill ok">drag &amp; drop</div>
+          </div>
+          <div class="step reveal">
+            <div class="n">02</div>
+            <div><h3>Дождись скана</h3><p>Движок ищет сигнатуры и считает энтропию. Обычно — секунды.</p></div>
+            <div class="stat-pill">~ секунды</div>
+          </div>
+          <div class="step reveal">
+            <div class="n">03</div>
+            <div><h3>Забери файлы</h3><p>Список находок, дерево извлечённых файлов, скачивание архива.</p></div>
+            <div class="stat-pill ok">zip / json</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- gallery -->
+      <div class="wrap section">
+        <div class="section-head reveal">
+          <div class="kicker">попробовать прямо сейчас</div>
+          <h2>Демо-образцы из репозитория</h2>
+          <p>Настоящие тестовые файлы из <span class="mono">tests/inputs</span> — можно запустить анализ в один клик.</p>
+        </div>
+        <div class="gallery reveal" id="demo-gallery-big"></div>
+      </div>
+
+      <!-- notes -->
+      <div class="wrap section">
+        <div class="grid-3">
+          <article class="card reveal">
+            <h3>Что такое binwalk?</h3>
+            <p>Инструмент для реверс-инжиниринга прошивок. Он ищет внутри файла сигнатуры известных форматов — файловых систем, архивов, заголовков — и умеет их распаковывать. Это переписанная на Rust v3: быстрая и точная.</p>
+          </article>
+          <article class="card reveal">
+            <h3>А если binwalk не установлен?</h3>
+            <p>Тогда работает режим «Быстрый скан» — встроенный предпросмотр на Python. А для полного анализа открой «Окружение» и поставь движок по кнопке: покажем команды и выполним их за тебя.</p>
+          </article>
+          <article class="card reveal">
+            <h3>Поддерживаемые форматы</h3>
+            <p>SquashFS, CramFS, JFFS2, YAFFS2, UBIFS, EXT, ROMFS, UBI, gzip/bzip2/xz/zstd/lz4, Zip, 7z, cpio, tar, Android boot/sparse, dtb, U-Boot и ещё десятки — всё из движка binwalk.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================================================== ANALYSIS ==== -->
+    <section class="view" id="view-analysis">
+      <div class="wrap section" style="padding-top:32px" id="analysis-root">
+        <div class="panel reveal">
+          <div class="empty">
+            <img src="/static/img/mascot.png" alt="">
+            <h3>Пока пусто</h3>
+            <p>Перетащи файл на главной или нажми «Выбрать файл» — здесь появится разбор.</p>
+            <div style="margin-top:22px"><button class="btn btn-primary btn-sm" data-nav="home">На главную</button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================= SETUP ==== -->
+    <section class="view" id="view-setup">
+      <div class="wrap section" style="padding-top:40px">
+        <div class="section-head reveal">
+          <div class="kicker">окружение · 環境</div>
+          <h2>Движок и распаковщики</h2>
+          <p>Интерфейс работает сразу. Анализ бинарных файлов требует самого binwalk — поставим его по кнопке, ничего вводить в терминал не нужно.</p>
+        </div>
+
+        <div class="setup-grid">
+          <div>
+            <div class="panel reveal">
+              <div class="panel-head">
+                <span class="panel-title">шаги установки</span>
+                <button class="chip" id="recheck-btn" style="margin-left:auto;height:28px">⟳ перепроверить</button>
+              </div>
+              <div class="panel-body">
+                <div class="steps" id="setup-steps"></div>
+                <div id="setup-notes" style="margin-top:16px"></div>
+                <div style="margin-top:16px;display:flex;gap:10px;flex-wrap:wrap">
+                  <button class="btn btn-primary btn-sm" id="install-all-btn">Поставить всё по очереди</button>
+                  <button class="btn btn-ghost btn-sm" id="manual-btn">Показать команды вручную</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel reveal" style="margin-top:16px">
+              <div class="panel-head"><span class="panel-title">журнал установки</span>
+                <span class="chip" id="setup-status" style="margin-left:auto;height:26px"><span class="dot"></span>ожидание</span>
+              </div>
+              <div class="term" style="border:none;border-radius:0">
+                <div class="term-body" id="setup-log"><span class="l-info">// вывод появится здесь, когда запустишь шаг</span></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="side">
+            <div class="panel reveal">
+              <div class="panel-head"><span class="panel-title">система</span></div>
+              <div class="panel-body"><div class="kv" id="env-full"></div></div>
+            </div>
+            <div class="panel reveal">
+              <div class="panel-head"><span class="panel-title">распаковщики</span></div>
+              <div class="panel-body">
+                <div class="kv" id="tools-list"></div>
+                <p style="font-size:11px;color:var(--ink-4);margin-top:12px;line-height:1.5">Без них binwalk всё равно найдёт сигнатуры — просто не сможет распаковать соответствующие форматы.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================== HISTORY ==== -->
+    <section class="view" id="view-history">
+      <div class="wrap section" style="padding-top:40px">
+        <div class="section-head reveal" style="max-width:none;display:flex;align-items:end;gap:24px;flex-wrap:wrap">
+          <div style="display:grid;gap:12px;max-width:60ch">
+            <div class="kicker">архив прогонов</div>
+            <h2>История</h2>
+            <p style="color:var(--ink-3);font-size:var(--t-sm)">Каждый анализ сохраняется локально вместе с JSON-логом движка.</p>
+          </div>
+          <div style="margin-left:auto"><button class="btn btn-ghost btn-sm" id="history-refresh">⟳ обновить</button></div>
+        </div>
+        <div class="hist" id="history-list"></div>
+      </div>
+    </section>
+
+    <!-- ==================================================== SETTINGS ==== -->
+    <section class="view" id="view-settings">
+      <div class="wrap section" style="padding-top:40px">
+        <div class="section-head reveal">
+          <div class="kicker">настройки</div>
+          <h2>Под себя</h2>
+        </div>
+        <div class="settings-grid">
+          <div class="panel reveal">
+            <div class="panel-head"><span class="panel-title">внешний вид</span></div>
+            <div class="panel-body">
+              <div class="opt">
+                <div class="opt-label"><div><div class="opt-title">Тема</div><div class="opt-desc">Ночная или дневная</div></div></div>
+                <div class="seg" id="theme-seg">
+                  <button data-theme-set="yorunoyume">yorunoyume</button>
+                  <button data-theme-set="daybreak">daybreak</button>
+                </div>
+              </div>
+              <div class="opt">
+                <div class="opt-label"><div><div class="opt-title">Уменьшить анимации</div><div class="opt-desc">Полезно для слабых машин и вестибулярных расстройств</div></div></div>
+                <label class="switch"><input type="checkbox" id="set-motion"><span class="track"></span></label>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel reveal">
+            <div class="panel-head"><span class="panel-title">параметры анализа по умолчанию</span></div>
+            <div class="panel-body">
+              <div class="opt">
+                <div class="opt-label"><div><div class="opt-title">Извлекать автоматически</div></div></div>
+                <label class="switch"><input type="checkbox" id="set-extract"><span class="track"></span></label>
+              </div>
+              <div class="opt">
+                <div class="opt-label"><div><div class="opt-title">Матрёшка (рекурсия)</div></div></div>
+                <label class="switch"><input type="checkbox" id="set-recursive"><span class="track"></span></label>
+              </div>
+              <div class="field" style="margin-top:12px">
+                <label for="set-threads">Потоков (0 = авто)</label>
+                <input class="input" id="set-threads" type="number" min="0" max="128" step="1">
+              </div>
+            </div>
+          </div>
+
+          <div class="panel reveal">
+            <div class="panel-head"><span class="panel-title">данные</span></div>
+            <div class="panel-body">
+              <div class="kv" id="settings-paths"></div>
+              <button class="btn btn-ghost btn-sm" id="open-data" style="margin-top:14px;width:100%">Открыть папку с данными</button>
+            </div>
+          </div>
+
+          <div class="panel reveal">
+            <div class="panel-head"><span class="panel-title">о программе</span></div>
+            <div class="panel-body">
+              <p style="font-size:var(--t-sm);color:var(--ink-2);line-height:1.65">
+                BinwalkUI — открытая графическая оболочка для <b>Binwalk v3</b> (ReFirmLabs, MIT).
+                Сделана, чтобы реверс-инжиниринг прошивок не требовал терминала.
+              </p>
+              <div class="kv" style="margin-top:14px">
+                <div class="row"><span class="k">версия UI</span><span class="v" id="about-ver">—</span></div>
+                <div class="row"><span class="k">лицензия</span><span class="v">MIT</span></div>
+                <div class="row"><span class="k">сервер</span><span class="v" id="about-srv">—</span></div>
+              </div>
+              <div style="margin-top:16px;display:flex;gap:10px">
+                <a class="btn btn-ghost btn-sm" href="/api/docs" target="_blank" rel="noopener">API</a>
+                <button class="btn btn-ghost btn-sm" id="quit-btn">Остановить сервер</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap">
+      <img src="/static/img/mark.svg" width="22" height="22" alt="">
+      <span>BinwalkUI · оболочка над Binwalk v3</span>
+      <span class="sep"></span>
+      <span class="mono" style="opacity:.7">ctrl+v вставить · T тема · M анимации</span>
+      <span class="jp" style="color:var(--pink)">夜の夢</span>
+    </div>
+  </footer>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<template id="tpl-analysis">
+  <div class="runner" id="runner">
+    <div class="panel" id="main-panel">
+      <div class="filecard">
+        <div class="fav" id="f-ext">BIN</div>
+        <div class="meta">
+          <h3 id="f-name">—</h3>
+          <p id="f-meta">—</p>
+        </div>
+        <div class="chip" id="f-status"><span class="dot"></span><span>ожидание</span></div>
+        <button class="chip icon" id="f-cancel" title="Остановить анализ">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+        </button>
+      </div>
+      <div class="run-progress"><i></i></div>
+      <div class="phaselist" id="phases"></div>
+      <div class="entropy-wrap">
+        <div class="entropy-head">
+          <h4>энтропия</h4>
+          <div class="legend"><span><i style="background:var(--cyan)"></i>сжато / зашифровано</span><span><i style="background:var(--line)"></i>данные</span></div>
+        </div>
+        <canvas id="entropy"></canvas>
+        <div class="entropy-tip" id="entropy-tip"></div>
+      </div>
+      <div class="ruler-wrap">
+        <div class="ruler-head">
+          <h4>карта смещений</h4>
+          <span class="count" id="ruler-count">—</span>
+        </div>
+        <div class="ruler" id="ruler"><div class="cursor"></div></div>
+        <div class="ruler-scale"><span>0x0</span><span id="ruler-mid">—</span><span id="ruler-end">—</span></div>
+      </div>
+    </div>
+
+    <div class="side">
+      <div class="panel">
+        <div class="panel-head"><span class="panel-title">команда движка</span>
+          <button class="chip" id="copy-cmd" style="margin-left:auto;height:26px">копировать</button>
+        </div>
+        <div class="panel-body">
+          <div class="cmdline"><span class="p">$</span><code id="cmd-text">—</code></div>
+          <div class="kv" style="margin-top:14px">
+            <div class="row"><span class="k">движок</span><span class="v" id="side-engine">—</span></div>
+            <div class="row"><span class="k">время</span><span class="v" id="side-time">—</span></div>
+            <div class="row"><span class="k">найдено</span><span class="v" id="side-found">—</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><span class="panel-title">извлечённые файлы</span>
+          <button class="chip" id="dl-zip" style="margin-left:auto;height:26px" disabled>zip ↓</button>
+        </div>
+        <div class="panel-body" style="padding:8px">
+          <div class="files" id="files-list"><div style="padding:12px;font-size:12px;color:var(--ink-4)">пока ничего…</div></div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><span class="panel-title">журнал</span>
+          <button class="chip" id="dl-json" style="margin-left:auto;height:26px">json ↓</button>
+        </div>
+        <div class="log" id="log"></div>
+      </div>
+    </div>
+
+    <div style="grid-column:1/-1">
+      <div class="insights" id="insights"></div>
+      <div class="findings">
+        <div class="findings-head">
+          <h3>Находки</h3>
+          <span class="pill" id="found-pill">0</span>
+          <div class="spacer"></div>
+          <div class="searchbox">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input class="input" id="filter-input" placeholder="фильтр по имени или описанию…">
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr>
+              <th data-sort="offset">смещение</th>
+              <th data-sort="name">сигнатура</th>
+              <th data-sort="description">описание</th>
+              <th data-sort="size" style="text-align:right">размер</th>
+              <th>статус</th>
+            </tr></thead>
+            <tbody id="findings-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,34 +1,77 @@
-# Binwalk v3
+# BinwalkUI
 
-This is an updated version of the Binwalk firmware analysis tool, re-written in Rust for speed and accuracy.
+**Графическая оболочка для Binwalk v3 — анализ прошивок без командной строки.**
 
-![binwalk v3](images/binwalk_animated.svg)
+Перетащите образ, посмотрите найденные структуры на карте смещений и при необходимости извлеките содержимое. Интерфейс и его зависимости запускаются локально; файлы прошивок не отправляются в сеть.
 
-## What does it do?
+![BinwalkUI mark](binwalkui/static/img/mark.svg)
 
-Binwalk can identify, and optionally extract, files and data that have been embedded inside of other files.
+## Быстрый запуск
 
-While its primary focus is firmware analysis, it supports a [wide variety](https://github.com/ReFirmLabs/binwalk/wiki/Supported-Signatures) of file and data types.
+Нужен только **Python 3.9 или новее**. FastAPI, Uvicorn и multipart-парсер при первом старте автоматически устанавливаются в отдельное виртуальное окружение пользователя, не затрагивая системный Python.
 
-Through [entropy analysis](https://github.com/ReFirmLabs/binwalk/wiki/Generating-Entropy-Graphs), it can even help to identify unknown compression or encryption!
+- **Windows:** дважды щёлкните `start.bat`.
+- **Linux / macOS:** запустите `./start.sh` (если нужно: `chmod +x start.sh`).
+- Либо из корня репозитория: `python3 -m binwalkui.launcher`.
 
-Binwalk can be customized and [integrated](https://github.com/ReFirmLabs/binwalk/wiki/Using-the-Rust-Library) into your own Rust projects.
+Откроется браузер с локальным интерфейсом. Сервер слушает localhost-соединения (по умолчанию порт 8777, если занят — выберет свободный) и продолжает работать, пока открыто окно запуска. Для остановки закройте его или нажмите «Остановить сервер» в настройках.
 
-## How do I get it?
+### Переменные окружения
 
-The easiest way to install Binwalk and all dependencies is to [build a Docker image](https://github.com/ReFirmLabs/binwalk/wiki/Building-A-Binwalk-Docker-Image).
+| Переменная | Для чего |
+|---|---|
+| `BINWALKUI_PORT` | Порт веб-интерфейса (по умолчанию 8777) |
+| `BINWALKUI_HOST` | Адрес сервера (по умолчанию `127.0.0.1`; задайте `0.0.0.0` только если действительно нужен доступ из сети) |
+| `BINWALKUI_NO_BROWSER=1` | Не открывать браузер автоматически |
+| `BINWALKUI_DATA` | Каталог заданий и результатов |
+| `BINWALKUI_CONFIG` | Каталог настроек и истории |
+| `BINWALKUI_VENV` | Каталог изолированного Python-окружения |
+| `BINWALKUI_BINWALK` | Явный путь к исполняемому файлу Binwalk |
+| `BINWALKUI_DEV=1` | Режим разработки с авто-перезапуском сервера |
 
-Binwalk can also be [installed](https://github.com/ReFirmLabs/binwalk/wiki/Cargo-Installation) via the Rust package manager.
+> **Безопасность:** по умолчанию сервер доступен только на этом компьютере. Если задать `BINWALKUI_HOST=0.0.0.0`, интерфейс будет открыт в локальную сеть; делайте это только в доверенной сети.
 
-Or, you can [compile from source](https://github.com/ReFirmLabs/binwalk/wiki/Compile-From-Source)!
+## Binwalk v3 и инструменты извлечения
 
-## How do I use it?
+Интерфейс работает сразу: кнопка **«Быстрый скан»** запускает автономный Python-предпросмотр магических сигнатур, энтропии и некоторых строк. Это не заменяет полный анализ Binwalk.
 
-Usage is _**simple**_, analysis is _**fast**_, and results are _**detailed**_:
+Для полного анализа нужен бинарник **Binwalk v3**. В разделе **«Окружение»** приложение проверяет его наличие и показывает план установки. Binwalk v3 собирается из Rust-исходников этого репозитория; кнопки установки требуют отдельного подтверждения и прозрачно показывают команды и вывод. Для установки системных распаковщиков обычно нужны права администратора. Если автоматический способ не подходит — скопируйте показанные команды и выполните вручную.
 
+Сборка из исходников требует Rust toolchain и сетевой доступ к источникам пакетов Cargo. Дополнительные инструменты (например `unsquashfs`, `7z`, `cpio`, `dtc`) расширяют возможности извлечения, но не обязательны для поиска сигнатур. Наличие конкретных названий системных пакетов различается между дистрибутивами — проверяйте предложенную команду перед запуском.
+
+## Возможности интерфейса
+
+- Drag-and-drop загрузка локального бинарного файла; также можно указать путь, доступный компьютеру, где запущен сервер.
+- Встроенный быстрый скан: сигнатуры, энтропия, URL/строки версий, заголовки популярных форматов.
+- Полный скан через Binwalk v3: извлечение, рекурсивная «матрёшка», carve и поиск всех сигнатур.
+- Визуальная карта смещений, таблица результатов с фильтрацией и сортировкой, живой журнал.
+- Просмотр результатов, JSON-отчёт и скачивание ZIP извлечённых файлов.
+- История прогонов, настройки, тёмная «yorunoyume» и светлая «daybreak» темы.
+- Анимации уважают системную настройку `prefers-reduced-motion` и пользовательский переключатель.
+- Демо-кнопки используют бинарные тестовые образцы из `tests/inputs/`, если они доступны в checkout.
+
+## Данные и конфиденциальность
+
+Файлы, задачи, отчёты и настройки остаются на машине пользователя. Стандартные каталоги:
+
+- Linux: `~/.local/share/binwalkui/` и `~/.config/binwalkui/`;
+- macOS: `~/Library/Application Support/binwalkui/`;
+- Windows: `%LOCALAPPDATA%\binwalkui\` и `%APPDATA%\binwalkui\`.
+
+Сетевой доступ нужен только для установки Python-зависимостей и явно подтверждённой установки Binwalk/Rust/системных инструментов. Локальный веб-сервер не требует внешнего API.
+
+## Разработка и проверка
+
+```sh
+python3 -m binwalkui.launcher
+# или при уже установленных зависимостях:
+python3 -m uvicorn binwalkui.app:app --host 127.0.0.1 --port 8777
 ```
-binwalk DIR-890L_AxFW110b07.bin
-```
-![example output](images/output.png)
 
-Use `--help`, or check out the [Wiki](https://github.com/ReFirmLabs/binwalk/wiki#usage) for more advanced options!
+API health check: `GET /api/health`; интерактивная схема: `/api/docs`.
+
+Зависимости для ручной установки описаны в `binwalkui/requirements.txt`. Вёрстка и шрифты self-hosted, без CDN, npm build или внешних запросов браузера.
+
+## Лицензия
+
+BinwalkUI — MIT. Binwalk — отдельный проект ReFirmLabs, его исходники и лицензия остаются без изменений. Встроенные шрифты Inter и JetBrains Mono распространяются по лицензиям SIL Open Font License (OFL); копии лицензий лежат в `binwalkui/static/fonts/licenses/`.

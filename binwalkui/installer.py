@@ -1,0 +1,341 @@
+"""Guided, consent-based environment setup.
+
+Nothing here runs on its own: the UI shows the exact commands, the user presses
+the button. Every step streams its output back so the process is transparent.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+from . import engine, store
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+EXTRACT_TOOLS = {
+    "squashfs-tools": ["unsquashfs", "mksquashfs"],
+    "p7zip-full": ["7z", "7za", "7zr"],
+    "unzip": ["unzip"],
+    "unrar-free": ["unrar", "unar"],
+    "mtd-utils": ["ubireader", "ubinfo"],
+    "e2fsprogs": ["debugfs", "dumpe2fs"],
+    "device-tree-compiler": ["dtc"],
+    "cabextract": ["cabextract"],
+    "lzop": ["lzop"],
+    "zstd": ["zstd"],
+    "xz-utils": ["xz"],
+    "bzip2": ["bzip2"],
+    "gzip": ["gzip"],
+    "tar": ["tar"],
+    "cpio": ["cpio"],
+    "binutils": ["objdump", "readelf"],
+    "file": ["file"],
+    "liblzma-dev": [],
+    "liblz4-tool": ["lz4"],
+}
+
+STATE = {
+    "running": False,
+    "started": 0,
+    "finished": 0,
+    "status": "idle",  # idle | running | done | failed
+    "events": [],
+    "step": "",
+}
+_LOCK = threading.Lock()
+
+
+def _emit(kind: str, text: str, **extra) -> None:
+    with _LOCK:
+        STATE["events"].append({"t": store.now_ms(), "kind": kind, "text": text, **extra})
+
+
+def _pm() -> str | None:
+    for cand in ("apt-get", "dnf", "pacman", "zypper", "apk", "brew", "winget", "choco", "scoop"):
+        if shutil.which(cand):
+            return cand
+    return None
+
+
+def _sudo_prefix() -> list[str]:
+    if os.name == "nt":
+        return []
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        return []
+    if shutil.which("sudo"):
+        return ["sudo", "-n"]
+    return []
+
+
+def _install_cmd(pm: str, packages: list[str]) -> list[str] | None:
+    sudo = _sudo_prefix()
+    table = {
+        "apt-get": sudo + ["apt-get", "install", "-y", "--no-install-recommends", *packages],
+        "dnf": sudo + ["dnf", "install", "-y", *packages],
+        "pacman": sudo + ["pacman", "-S", "--noconfirm", "--needed", *packages],
+        "zypper": sudo + ["zypper", "--non-interactive", "install", *packages],
+        "apk": sudo + ["apk", "add", "--no-cache", *packages],
+        "brew": ["brew", "install", *packages],
+        "winget": ["winget", "install", "--accept-source-agreements", "--accept-package-agreements", *packages],
+        "choco": ["choco", "install", "-y", *[p for p in packages if ":" not in p]],
+        "scoop": ["scoop", "install", *packages],
+    }
+    return table.get(pm)
+
+
+def environment() -> dict:
+    info = store.platform_info()
+    pm = _pm()
+    tools = {}
+    for pkg, bins in EXTRACT_TOOLS.items():
+        tools[pkg] = {b: bool(shutil.which(b)) for b in bins} if bins else {}
+    present = [p for p, b in tools.items() if b and all(b.values())]
+    missing = [p for p, b in tools.items() if b and not all(b.values())]
+    bw = engine.find_binwalk()
+    rust = {
+        "cargo": bool(shutil.which("cargo")),
+        "rustc": bool(shutil.which("rustc")),
+        "rustup": bool(shutil.which("rustup")),
+    }
+    return {
+        "platform": info,
+        "package_manager": pm,
+        "sudo": bool(shutil.which("sudo")) or (hasattr(os, "geteuid") and os.geteuid() == 0),
+        "binwalk": bw,
+        "rust": rust,
+        "tools_present": present,
+        "tools_missing": missing,
+        "repo": str(REPO_ROOT),
+        "free_space": store.free_space(),
+        "data_dir": str(store.data_dir()),
+    }
+
+
+def plan(kind: str = "all") -> dict:
+    """Build a human-readable, copy-pastable plan."""
+    env = environment()
+    pm = env["package_manager"]
+    steps: list[dict] = []
+    notes: list[str] = []
+
+    if kind in ("all", "binwalk"):
+        if env["binwalk"]["ok"]:
+            notes.append(f"Binwalk уже найден: {env['binwalk']['path']} (v{env['binwalk']['version']})")
+        else:
+            if not env["rust"]["cargo"]:
+                if sys.platform.startswith("linux") or sys.platform == "darwin":
+                    steps.append(
+                        {
+                            "id": "rustup",
+                            "title": "Установить Rust (rustup)",
+                            "detail": "Компилятор нужен, чтобы собрать Binwalk v3.",
+                            "cmd": "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal",
+                            "shell": True,
+                        }
+                    )
+                elif sys.platform.startswith("win"):
+                    steps.append(
+                        {
+                            "id": "rustup",
+                            "title": "Установить Rust (winget)",
+                            "detail": "Компилятор нужен, чтобы собрать Binwalk v3.",
+                            "cmd": "winget install -e --id Rustlang.Rustup",
+                            "shell": True,
+                        }
+                    )
+            steps.append(
+                {
+                    "id": "cargo-build",
+                    "title": "Собрать Binwalk из этого репозитория",
+                    "detail": "cargo build --release — занимает несколько минут в первый раз.",
+                    "cmd": "cargo build --release --manifest-path " + str(REPO_ROOT / "Cargo.toml"),
+                    "shell": True,
+                    "workdir": str(REPO_ROOT),
+                }
+            )
+            notes.append("Сборка из локального репозитория гарантирует версию v3 (в apt/dnf обычно лежит старая v2 на Python).")
+
+        if pm:
+            pkgs = ["squashfs-tools", "p7zip-full", "unzip", "mtd-utils", "e2fsprogs",
+                    "device-tree-compiler", "cabextract", "lzop", "zstd", "xz-utils",
+                    "bzip2", "cpio", "binutils", "file"]
+            if pm == "apt-get":
+                cmd = "sudo apt-get install -y --no-install-recommends " + " ".join(pkgs)
+            elif pm == "dnf":
+                cmd = "sudo dnf install -y squashfs-tools p7zip unzip mtd-utils e2fsprogs dtc cabextract lzop zstd xz bzip2 cpio binutils file"
+            elif pm == "pacman":
+                cmd = "sudo pacman -S --needed --noconfirm squashfs-tools p7zip unzip mtd-utils e2fsprogs dtc cabextract lzop zstd xz bzip2 cpio binutils file"
+            elif pm == "brew":
+                cmd = "brew install squashfs sevenzip unrar dtc lzop zstd xz bzip2 cpio binutils"
+            elif pm == "winget":
+                cmd = _install_cmd(pm, ["7zip.7zip"]) or ""
+                notes.append("В Windows пакетный менеджер предлагает только 7-Zip; остальные распаковщики устанавливаются отдельно.")
+            elif pm in ("choco", "scoop"):
+                cmd = _install_cmd(pm, ["7zip"]) or ""
+                notes.append("Для Windows автоматически ставится 7-Zip; системные экстракторы добавляются отдельно.")
+            else:
+                cmd = _install_cmd(pm, ["squashfs-tools", "7zip", "unzip"]) or ""
+            steps.append(
+                {
+                    "id": "extract-tools",
+                    "title": "Утилиты для распаковки",
+                    "detail": "unsquashfs, 7z, cpio, dtc и другие — нужны для извлечения содержимого.",
+                    "cmd": cmd,
+                    "shell": True,
+                    "optional": True,
+                }
+            )
+    if kind in ("all", "tools"):
+        if not steps:
+            steps.append(
+                {
+                    "id": "extract-tools",
+                    "title": "Утилиты для распаковки",
+                    "detail": "Проверьте список отсутствующих инструментов ниже.",
+                    "cmd": "",
+                    "shell": True,
+                    "optional": True,
+                }
+            )
+
+    return {"env": env, "steps": steps, "notes": notes}
+
+
+def _stream(cmd: list[str], cwd: str | None = None, env: dict | None = None) -> int:
+    _emit("cmd", " ".join(cmd))
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+            env=env,
+        )
+    except Exception as exc:
+        _emit("error", f"{exc}")
+        return 127
+    if proc.stdout is not None:
+        for line in iter(proc.stdout.readline, ""):
+            _emit("line", line.rstrip())
+    return proc.wait()
+
+
+def run_step(step_id: str) -> None:
+    global STATE
+    with _LOCK:
+        if STATE["running"]:
+            return
+        STATE.update({"running": True, "status": "running", "events": [], "step": step_id,
+                      "started": store.now_ms(), "finished": 0})
+    _emit("info", f"Шаг: {step_id}")
+
+    env = dict(os.environ)
+    cargo_bin = Path.home() / ".cargo" / "bin"
+    env["PATH"] = str(cargo_bin) + os.pathsep + env.get("PATH", "")
+    env.setdefault("RUSTUP_INIT_SKIP_PATH_CHECK", "yes")
+
+    code = 1
+    try:
+        if step_id == "rustup":
+            if sys.platform.startswith("win"):
+                code = _stream(["winget", "install", "-e", "--id", "Rustlang.Rustup",
+                                "--accept-source-agreements", "--accept-package-agreements"])
+            else:
+                curl = shutil.which("curl") or shutil.which("wget")
+                if not curl:
+                    _emit("error", "curl/wget не найден — установите Rust вручную с https://rustup.rs")
+                    code = 127
+                else:
+                    code = _stream(
+                        ["sh", "-c",
+                         "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal"],
+                        env=env,
+                    )
+            if code == 0 and cargo_bin.is_dir():
+                os.environ["PATH"] = str(cargo_bin) + os.pathsep + os.environ.get("PATH", "")
+        elif step_id == "cargo-build":
+            cargo = shutil.which("cargo") or (str(cargo_bin / "cargo") if (cargo_bin / "cargo").exists() else None)
+            if not cargo:
+                _emit("error", "cargo не найден. Сначала выполните шаг «Установить Rust».")
+                code = 127
+            else:
+                cargo = str(cargo)
+                code = _stream([cargo, "build", "--release"], cwd=str(REPO_ROOT), env=env)
+                if code == 0:
+                    target = REPO_ROOT / "target" / "release" / "binwalk"
+                    dest = store.local_bin_dir() / ("binwalk.exe" if os.name == "nt" else "binwalk")
+                    src = target.with_suffix(".exe") if os.name == "nt" else target
+                    if src.exists():
+                        shutil.copy2(src, dest)
+                        dest.chmod(0o755)
+                        _emit("ok", f"binwalk установлен в {dest}")
+                    else:
+                        _emit("warn", "Сборка прошла, но бинарник не найден в target/release")
+        elif step_id == "cargo-install":
+            cargo = shutil.which("cargo") or (str(cargo_bin / "cargo") if (cargo_bin / "cargo").exists() else None)
+            if not cargo:
+                _emit("error", "cargo не найден. Сначала выполните шаг «Установить Rust».")
+                code = 127
+            else:
+                code = _stream([str(cargo), "install", "binwalk", "--locked"], env=env)
+        elif step_id == "extract-tools":
+            pm = _pm()
+            if not pm:
+                _emit("error", "Не найден пакетный менеджер. Установите утилиты вручную.")
+                code = 127
+            else:
+                if sys.platform.startswith("linux"):
+                    pkgs = ["squashfs-tools", "p7zip-full", "unzip", "mtd-utils", "e2fsprogs",
+                            "device-tree-compiler", "cabextract", "lzop", "zstd", "xz-utils",
+                            "bzip2", "cpio", "binutils", "file"]
+                elif pm == "winget":
+                    pkgs = ["7zip.7zip"]
+                elif pm in ("choco", "scoop"):
+                    pkgs = ["7zip"]
+                elif pm == "brew":
+                    pkgs = ["squashfs", "sevenzip", "unrar", "dtc", "lzop", "zstd", "xz", "bzip2", "cpio", "binutils"]
+                else:
+                    pkgs = ["squashfs", "sevenzip", "unzip", "lzop", "zstd", "xz", "bzip2", "cpio", "binutils"]
+                cmd = _install_cmd(pm, pkgs)
+                code = _stream(cmd, env=env) if cmd else 127
+        else:
+            _emit("error", f"Неизвестный шаг: {step_id}")
+            code = 2
+    except Exception as exc:
+        _emit("error", str(exc))
+        code = 1
+
+    with _LOCK:
+        STATE.update({
+            "running": False,
+            "status": "done" if code == 0 else "failed",
+            "finished": store.now_ms(),
+        })
+    _emit("exit", f"exit {code}", code=code)
+
+
+def start(step_id: str) -> bool:
+    with _LOCK:
+        if STATE["running"]:
+            return False
+    threading.Thread(target=run_step, args=(step_id,), daemon=True).start()
+    return True
+
+
+def snapshot(cursor: int = 0) -> dict:
+    with _LOCK:
+        return {
+            "status": STATE["status"],
+            "running": STATE["running"],
+            "step": STATE["step"],
+            "events": STATE["events"][cursor:],
+            "cursor": len(STATE["events"]),
+        }
